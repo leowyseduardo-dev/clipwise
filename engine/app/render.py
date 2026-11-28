@@ -1334,11 +1334,11 @@ def _render_video(
             "-threads:v",
             "2",
             "-preset",
-            "veryfast",
+            settings.render_preset,
             "-crf",
-            "19",
+            str(settings.render_crf),
             "-maxrate",
-            "12M",
+            settings.render_maxrate,
             "-bufsize",
             "24M",
             "-g",
@@ -1406,7 +1406,7 @@ def _render_video(
         anchor_x=anchor_x,
         anchor_y=anchor_y,
     )
-    detect_interval = max(1, int(round(out_fps / 6.0)))
+    detect_interval = max(1, int(round(out_fps / settings.face_detect_hz)))
     last_face: tuple[float, float] | None = None
     last_sample_t = -1.0
     written = 0

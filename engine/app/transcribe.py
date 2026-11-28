@@ -93,7 +93,7 @@ def _transcribe_single(
         segments_iter, info = model.transcribe(
             str(audio_path),
             language=language or None,
-            beam_size=5,
+            beam_size=settings.whisper_beam_size,
             word_timestamps=True,
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 500},

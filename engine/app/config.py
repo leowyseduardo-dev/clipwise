@@ -69,6 +69,9 @@ class Settings:
         self.whisper_model = os.getenv("WHISPER_MODEL", model_default)
         self.whisper_device = os.getenv("WHISPER_DEVICE", "auto")
         self.whisper_compute = os.getenv("WHISPER_COMPUTE", "int8")
+        # Greedy decoding is several times faster than beam search on CPU and
+        # keeps word timing accurate enough for short-form captions.
+        self.whisper_beam_size = max(1, _env_int("WHISPER_BEAM_SIZE", 1))
 
         self.llm_base_url = os.getenv("LLM_BASE_URL", "https://api.openai.com/v1").rstrip("/")
         self.llm_api_key = os.getenv("LLM_API_KEY", "").strip()
@@ -91,6 +94,16 @@ class Settings:
         # Shorts do not need 60 fps. Capping the render rate halves both decode
         # work and x264 time on 60 fps streams without a visible loss.
         self.max_output_fps = max(15, _env_int("MAX_OUTPUT_FPS", 30))
+        # Fast software encoding. ultrafast trades some bitrate for a large
+        # speed-up on the 2-core target; raise RENDER_PRESET/CRF for quality.
+        self.render_preset = os.getenv("RENDER_PRESET", "ultrafast").strip() or "ultrafast"
+        self.render_crf = max(16, min(30, _env_int("RENDER_CRF", 21)))
+        self.render_maxrate = os.getenv("RENDER_MAXRATE", "8M").strip() or "8M"
+        try:
+            face_hz = float(os.getenv("FACE_DETECT_HZ", "3") or 3)
+        except (TypeError, ValueError):
+            face_hz = 3.0
+        self.face_detect_hz = max(1.0, min(12.0, face_hz))
 
         self.target_w = 1080
         self.target_h = 1920
