@@ -64,6 +64,7 @@ class Engines:
                 "RENDER_MAXRATE",
                 "FACE_DETECT_HZ",
                 "MAX_OUTPUT_FPS",
+                "LONG_SOURCE_MINUTES",
                 "HF_HOME",
                 "WEB_DIST",
                 "CLIPFORGE_MODEL_RATES",

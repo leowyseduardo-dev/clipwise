@@ -304,7 +304,7 @@ def _process_job(job_id: str) -> None:
                 )
                 _require_free_space(
                     workdir,
-                    max(512 * _MB, int(source_duration * 30_000)),
+                    max(128 * _MB, int(source_duration * 8_000)),
                     "descargar el audio de la transmision larga",
                 )
                 source, source_info, source_auth = fetch_source_audio(
@@ -351,7 +351,7 @@ def _process_job(job_id: str) -> None:
                     # the whole app mid-merge.
                     _require_free_space(
                         workdir,
-                        max(512 * _MB, int(source_duration * 900_000)),
+                        max(256 * _MB, int(source_duration * 700_000)),
                         "descargar el video completo",
                     )
                     source = download_source_video(

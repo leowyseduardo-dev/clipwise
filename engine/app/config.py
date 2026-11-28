@@ -87,7 +87,7 @@ class Settings:
         # Sources above this length use the audio-first path: only the audio is
         # downloaded for transcription, then each clip downloads its own
         # section. This keeps multi-hour streams from filling the disk.
-        self.long_source_seconds = _env_int("LONG_SOURCE_MINUTES", 90) * 60
+        self.long_source_seconds = _env_int("LONG_SOURCE_MINUTES", 10) * 60
         self.long_source_height = _env_int("LONG_SOURCE_HEIGHT", 720)
         self.split_face_band = _env_int("SPLIT_FACE_BAND", 640)
         self.overlay_context_seconds = 5.5

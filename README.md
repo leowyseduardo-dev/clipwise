@@ -248,6 +248,7 @@ Copia `engine/.env.example` a `engine/.env`. Todas las variables son opcionales;
 | `LLM_TIMEOUT_SECONDS` | `90` | Timeout de la llamada al LLM. |
 | `MAX_UPLOAD_MB` | `2048` | Tamaño máximo del video subido. |
 | `MAX_SOURCE_MINUTES` | `0` | Duración máxima del video de origen; `0` significa sin límite. |
+| `LONG_SOURCE_MINUTES` | `10` | A partir de aquí se descarga solo audio y cada clip baja su tramo, como ViroCut. |
 | `SUBTITLE_FONT` | `Arial` | Fuente usada en el ASS. |
 | `SUBTITLE_STYLE` | `bold` | Estilo por defecto. |
 | `MUSIC_VOLUME` | `0.14` | Volumen de la música respecto a la voz. |

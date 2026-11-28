@@ -308,7 +308,9 @@ def _base_options() -> dict[str, Any]:
 
 def _download_format(duration: float, *, audio_only: bool = False) -> str:
     if audio_only:
-        return "bestaudio[ext=m4a]/bestaudio/best"
+        # Speech transcription does not need high-bitrate audio. The smallest
+        # m4a keeps a 10-hour stream around a few hundred MB instead of GB.
+        return "worstaudio[ext=m4a]/worstaudio/bestaudio/best"
     max_height = (
         settings.long_source_height
         if duration >= settings.long_source_seconds
