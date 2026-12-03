@@ -593,10 +593,13 @@ def _download_source_media(
 
     remuxed = workdir / "source_fixed.mp4"
     try:
-        return _remux_to(source, remuxed)
+        remuxed_source = _remux_to(source, remuxed)
     except MediaError:
         logger.warning("No se pudo remuxear el archivo descargado; se usara el original.")
         return source
+    # The remuxed copy replaced the raw download; keep a single source on disk.
+    source.unlink(missing_ok=True)
+    return remuxed_source
 
 
 def download_source_video(
@@ -797,6 +800,9 @@ def prepare_working_copy(
         ],
         timeout=6 * 3600,
     )
+    # The transcoded working copy replaces the raw source; keep a single copy
+    # on disk instead of holding both the original and the H.264 rewrite.
+    source.unlink(missing_ok=True)
     if on_progress:
         on_progress(100.0)
     return working, probe_media(working)

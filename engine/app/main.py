@@ -21,7 +21,7 @@ from starlette.requests import Request
 
 from cloud import hls_proxy
 
-from . import ai, db, desktop_accounts, jobs, live, publishing, studio
+from . import ai, db, desktop_accounts, jobs, live, publishing, studio, storage
 from .config import settings
 from .descriptions import build_publication
 from .ingest import IngestError, inspect_source, validate_source_url
@@ -121,6 +121,11 @@ def _health() -> dict[str, Any]:
             "face_detect_width": settings.face_detect_width,
             "layout_modes": list(LAYOUT_MODES),
             "context_overlay": True,
+            "disk": {
+                "free_bytes": shutil.disk_usage(settings.data_dir).free,
+                "jobs_bytes": storage.workspace_bytes()[0],
+                "jobs_count": storage.workspace_bytes()[1],
+            },
         }
     return _health_cache
 

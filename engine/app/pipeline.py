@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from . import db, meter
+from . import db, meter, storage
 from .audio_analysis import analyze_audio
 from .config import settings
 from .sources import REMOTE_SOURCES
@@ -267,6 +267,7 @@ def _process_job(job_id: str) -> None:
 
     workdir = settings.jobs_dir / job_id
     workdir.mkdir(parents=True, exist_ok=True)
+    storage.cleanup_workspaces(exclude_job=job_id)
     options = _options(job)
     started = time.monotonic()
     progress = _progress_writer(job_id)
@@ -705,6 +706,7 @@ def _process_job(job_id: str) -> None:
             error=None,
             clips_target=len(clip_ids),
         )
+        storage.prune_job_sources(job_id, job)
         logger.info("Trabajo %s completado con %d clips.", job_id, rendered)
     except CancelledError:
         db.update_job(job_id, status="cancelled", stage="cancelled", error=None)
@@ -730,8 +732,14 @@ def process_clip_render(clip_id: str) -> None:
             source = _ensure_clip_section(job, clip, workdir)
             render_clip_data = _section_clip(clip)
         else:
-            source = _source_path(job, workdir)
             render_clip_data = clip
+            try:
+                source = _source_path(job, workdir)
+            except Exception:
+                # The source workspace was reclaimed after the job finished;
+                # re-render just the window the editor asked for.
+                source = _ensure_clip_section(job, clip, workdir)
+                render_clip_data = _section_clip(clip)
     except Exception as exc:
         db.update_clip(clip_id, status="failed", error=str(exc)[:500])
         return

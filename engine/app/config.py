@@ -159,6 +159,19 @@ class Settings:
         ).strip()
         self.ytdlp_auto_cookies = _env_bool("YTDLP_AUTO_COOKIES", True)
         self.keep_working_copy = _env_bool("KEEP_WORKING_COPY", False)
+        # Finished-job sources are reclaimable: streams with a source URL are
+        # re-downloaded per clip window, uploads only keep their file for this
+        # long before the space is given back.
+        self.source_retention_hours = max(
+            0.0, float(os.getenv("SOURCE_RETENTION_HOURS", "24") or 24)
+        )
+        # Old terminal workspaces are deleted automatically so history does not
+        # turn into a second hard drive under DATA_DIR.
+        self.workspace_retention_days = max(
+            0, int(os.getenv("WORKSPACE_RETENTION_DAYS", "14") or 14)
+        )
+        self.workspace_budget_gb = max(0.0, float(os.getenv("WORKSPACE_BUDGET_GB", "30") or 30))
+        self.disk_reserve_gb = max(0.0, float(os.getenv("DISK_RESERVE_GB", "2") or 2))
 
     @property
     def llm_enabled(self) -> bool:

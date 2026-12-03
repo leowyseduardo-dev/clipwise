@@ -154,3 +154,22 @@ Selected brand: **Clipwise** (proposed alongside Cutflow and Viro). Trademark/do
 - Power: AC standby and hibernate timeouts are `0`; monitor timeout is unchanged.
 - Do not expose `engine/.env`; it contains `PAYPAL_CLIENT_SECRET` and is gitignored. The public config endpoint only returns the client ID and plan IDs.
 - The admin account is `Leowysgarcia@gmail.com` with plan `Studio`; the cloud DB is `%LOCALAPPDATA%\Temp\opencode\cloudtest\accounts.sqlite3`.
+
+## 13. Disk usage and workspace reclaim (latest)
+
+- Root cause of “se necesitan muchos GB para hacer clips”:
+  - Every finished job kept its source video/audio scratch on disk forever: `audio.flac`, `source*.mp4`, `source_fixed.mp4`, per-clip `audio.wav`, partial `source*.part`, unmerged `source.fNNN.*.ext` fragments.
+  - Links-based jobs stored the full source until the process ended (long jobs already used audio-only); uploads kept their file permanently.
+  - Nothing swept old job workspaces, so repeated generations accumulated sources on the same volume.
+- Fix shipped in this pass:
+  - `app/storage.py` (new): `prune_job_sources`, `cleanup_workspaces`, `sweep_stale_downloads`, `workspace_bytes`.
+  - `app/render.py`: after each clip render the PCM `audio.wav` is deleted (render input only) and partial `render.mp4` temps are removed on failure.
+  - `app/pipeline.py`: sweep finished workspaces at job start; source reclaim after job reaches `ready`.
+  - `app/jobs.py`: sweep stale downloads + old finished workspaces on worker boot.
+  - `app/ingest.py`: single source on disk after remux/transcode (no duplicate copies).
+  - `app/config.py`: `SOURCE_RETENTION_HOURS` (default 24), `WORKSPACE_RETENTION_DAYS` (default 14), `WORKSPACE_BUDGET_GB` (default 30), `DISK_RESERVE_GB` (default 2).
+  - `app/main.py`: `/api/health` now reports `disk.free_bytes`, `disk.jobs_bytes`, `disk.jobs_count`.
+  - Re-render of any link-based clip now falls back to downloading only the clip window (`_ensure_clip_section`) when the local source was reclaimed, so editing still works without holding sources.
+- Measured result: the worker sweep freed the leftover desktop job workspace (~0.78 GB source + audio + clips) on boot; `/api/health` now answers with the disk block.
+- Footprint now: long link jobs (<= ~10 h) keep only audio for transcription (~3-6 GB/h audio → few hundred MB) and per-clip sections; finished sources are reclaimed immediately; uploads keep the file for 24 h.
+- Follow-up: rebuild the 1.3.0 installer so the new engine code is inside the bundle; the previous installer (SHA256 `05682561577742AA62A8D2EB5B6DD921AA77DD4777620D0E1545956EEB54C989`) predates this fix and predates `d92feba`.

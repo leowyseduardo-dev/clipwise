@@ -4,7 +4,7 @@ import logging
 import queue
 import threading
 
-from . import db, pipeline
+from . import db, pipeline, storage
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +36,11 @@ def start_worker() -> None:
         stale = db.reset_stale_jobs()
         if stale:
             logger.warning("Se marcaron %d trabajos interrumpidos como fallidos.", stale)
+        try:
+            storage.sweep_stale_downloads()
+            storage.cleanup_workspaces(exclude_job=None)
+        except Exception:
+            logger.exception("No se pudieron barrer los trabajos del motor.")
         thread = threading.Thread(target=_worker_loop, daemon=True, name="Clipwise-worker")
         thread.start()
         _started = True

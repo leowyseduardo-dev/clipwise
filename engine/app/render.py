@@ -2157,35 +2157,43 @@ def render_clip(
         progress(1.0)
     logo_id = str(options.get("logo_id") or "")
     brand_logo = settings.data_dir / "brand" / (logo_id + ".png") if len(logo_id)==32 and all(c in "0123456789abcdef" for c in logo_id) else None
-    _render_video(
-        source=render_source,
-        clip_dir=clip_dir,
-        start=render_start,
-        duration=duration,
-        removed=removed,
-        out_duration=out_duration,
-        ass_name=ass_name,
-        has_subtitles=has_subtitles,
-        audio_path=audio_path,
-        music_path=music_path,
-        video_tmp=video_tmp,
-        thumb_tmp=thumb_tmp,
-        dynamic_zoom=bool(options.get("dynamic_zoom", True)),
-        progress=progress,
-        is_cancelled=is_cancelled,
-        facecam_panel=facecam_panel,
-        face_band=face_band,
-        slots=slots,
-        output_size=output_size,
-        music_level=options.get("music_level"),
-        saturation=float(options.get("saturation", 1)),
-        speech_intervals=[(float(c["start"]), float(c["end"])) for c in cues],
-        transition=options.get("transition","cut"),
-        sound_accent=bool(options.get("sound_accent")),
-        logo_file=brand_logo,
-    )
-    if proxy_path is not None:
-        proxy_path.unlink(missing_ok=True)
+    try:
+        _render_video(
+            source=render_source,
+            clip_dir=clip_dir,
+            start=render_start,
+            duration=duration,
+            removed=removed,
+            out_duration=out_duration,
+            ass_name=ass_name,
+            has_subtitles=has_subtitles,
+            audio_path=audio_path,
+            music_path=music_path,
+            video_tmp=video_tmp,
+            thumb_tmp=thumb_tmp,
+            dynamic_zoom=bool(options.get("dynamic_zoom", True)),
+            progress=progress,
+            is_cancelled=is_cancelled,
+            facecam_panel=facecam_panel,
+            face_band=face_band,
+            slots=slots,
+            output_size=output_size,
+            music_level=options.get("music_level"),
+            saturation=float(options.get("saturation", 1)),
+            speech_intervals=[(float(c["start"]), float(c["end"])) for c in cues],
+            transition=options.get("transition","cut"),
+            sound_accent=bool(options.get("sound_accent")),
+            logo_file=brand_logo,
+        )
+    except BaseException:
+        video_tmp.unlink(missing_ok=True)
+        raise
+    finally:
+        # The PCM clip audio is a render input, not an output: a finished clip
+        # is stored as video+thumb only, and the next render re-extracts it.
+        audio_path.unlink(missing_ok=True)
+        if proxy_path is not None:
+            proxy_path.unlink(missing_ok=True)
 
     # Windows no permite reemplazar un archivo que el navegador todavía tiene
     # abierto. Cada render usa nombres nuevos; la URL del API no cambia y el
