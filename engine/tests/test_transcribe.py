@@ -199,6 +199,66 @@ def test_transcribe_uses_explicit_windows_for_long_sources(monkeypatch) -> None:
     assert [segment["start"] for segment in result["segments"]] == [61.0, 401.0, 901.0]
 
 
+def test_window_transcript_cache_is_reused(monkeypatch, tmp_path) -> None:
+    audio = tmp_path / "long.wav"
+    audio.write_bytes(b"cached audio placeholder")
+    calls: list[float] = []
+
+    monkeypatch.setattr(transcribe_module, "_get_model", lambda: object())
+
+    def fake_chunk_audio(
+        audio_path: Path,
+        duration: float,
+        *,
+        directory: Path,
+        cached_offsets,
+        windows=None,
+    ):
+        return [
+            (Path(f"chunk_{index:03d}.wav"), start, length)
+            for index, (start, length) in enumerate(windows or [])
+        ]
+
+    def fake_transcribe_single(
+        model,
+        audio_path: Path,
+        duration: float,
+        *,
+        language: str | None,
+        offset: float,
+        total_duration: float,
+        on_progress,
+    ):
+        calls.append(offset)
+        return (
+            [
+                {
+                    "start": offset + 1.0,
+                    "end": offset + 2.0,
+                    "text": "cache",
+                    "words": [],
+                }
+            ],
+            SimpleNamespace(language="es", language_probability=0.9),
+        )
+
+    monkeypatch.setattr(transcribe_module, "_chunk_audio", fake_chunk_audio)
+    monkeypatch.setattr(
+        transcribe_module, "_transcribe_single", fake_transcribe_single
+    )
+
+    arguments = {
+        "language": "es",
+        "checkpoint_dir": tmp_path,
+        "windows": [(60.0, 80.0), (400.0, 80.0)],
+    }
+    first = transcribe_module.transcribe(audio, 1200.0, **arguments)
+    second = transcribe_module.transcribe(audio, 1200.0, **arguments)
+
+    assert calls == [60.0, 400.0]
+    assert second == first
+
+
 def test_short_transcript_is_returned_with_checkpoint_dir(monkeypatch, tmp_path):
     model = FakeModel([SimpleNamespace(start=0, end=2, text="¿Qué pasó?", words=[])])
     monkeypatch.setattr(transcribe_module, "_get_model", lambda: model)

@@ -289,7 +289,7 @@ def transcribe(
             settings.whisper_compute,
             language,
             round(total_duration, 3),
-            usable_windows,
+            [list(window) for window in usable_windows],
         ]
         try:
             cached = json.loads(cache.read_text(encoding="utf-8"))
