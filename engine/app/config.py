@@ -65,7 +65,7 @@ class Settings:
         )
 
         bundled_model = RESOURCE_DIR / "models" / "tiny"
-        model_default = str(bundled_model) if bundled_model.exists() else "small"
+        model_default = str(bundled_model) if bundled_model.exists() else "tiny"
         self.whisper_model = os.getenv("WHISPER_MODEL", model_default)
         self.whisper_device = os.getenv("WHISPER_DEVICE", "auto")
         self.whisper_compute = os.getenv("WHISPER_COMPUTE", "int8")
@@ -100,10 +100,36 @@ class Settings:
         self.render_crf = max(16, min(30, _env_int("RENDER_CRF", 21)))
         self.render_maxrate = os.getenv("RENDER_MAXRATE", "8M").strip() or "8M"
         try:
-            face_hz = float(os.getenv("FACE_DETECT_HZ", "3") or 3)
+            face_hz = float(os.getenv("FACE_DETECT_HZ", "2") or 2)
         except (TypeError, ValueError):
-            face_hz = 3.0
+            face_hz = 2.0
         self.face_detect_hz = max(1.0, min(12.0, face_hz))
+        self.face_detect_width = max(160, min(960, _env_int("FACE_DETECT_WIDTH", 480)))
+        # Native compositing uses one ffmpeg pass instead of a Python frame
+        # loop. Set RENDER_NATIVE=0 to force the tracked Python renderer.
+        self.render_native = os.getenv("RENDER_NATIVE", "1").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+            "off",
+        }
+        # Long streams are transcribed around loud reactions instead of from
+        # end to end. A ten-hour VOD becomes under an hour of Whisper audio.
+        self.long_source_windows = max(0, _env_int("LONG_SOURCE_WINDOWS", 24))
+        self.long_source_window_seconds = max(
+            15, _env_int("LONG_SOURCE_WINDOW_SECONDS", 80)
+        )
+        self.long_source_min_gap_seconds = max(
+            self.long_source_window_seconds,
+            _env_int("LONG_SOURCE_MIN_GAP_SECONDS", 120),
+        )
+        try:
+            window_minutes = float(
+                os.getenv("LONG_SOURCE_WINDOW_MINUTES", "20") or 20
+            )
+        except (TypeError, ValueError):
+            window_minutes = 20.0
+        self.long_source_window_minutes = max(0.0, window_minutes)
 
         self.target_w = 1080
         self.target_h = 1920

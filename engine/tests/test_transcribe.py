@@ -134,6 +134,71 @@ def test_transcribe_chunks_long_audio_and_keeps_source_offsets(monkeypatch) -> N
     assert progress[-1] == 99.0
 
 
+def test_transcribe_uses_explicit_windows_for_long_sources(monkeypatch) -> None:
+    calls: list[tuple[str, float, float]] = []
+    seen_windows: list[list[tuple[float, float]]] = []
+
+    monkeypatch.setattr(transcribe_module, "_get_model", lambda: object())
+
+    def fake_chunk_audio(
+        audio_path: Path,
+        duration: float,
+        *,
+        directory: Path,
+        cached_offsets,
+        windows=None,
+    ):
+        seen_windows.append(list(windows or []))
+        return [
+            (Path(f"chunk_{index:03d}.wav"), start, length)
+            for index, (start, length) in enumerate(windows or [])
+        ]
+
+    def fake_transcribe_single(
+        model,
+        audio_path: Path,
+        duration: float,
+        *,
+        language: str | None,
+        offset: float,
+        total_duration: float,
+        on_progress,
+    ):
+        calls.append((audio_path.name, offset, duration))
+        return (
+            [
+                {
+                    "start": offset + 1.0,
+                    "end": offset + 2.0,
+                    "text": audio_path.name,
+                    "words": [],
+                }
+            ],
+            SimpleNamespace(language="es", language_probability=0.9),
+        )
+
+    monkeypatch.setattr(transcribe_module, "_chunk_audio", fake_chunk_audio)
+    monkeypatch.setattr(
+        transcribe_module, "_transcribe_single", fake_transcribe_single
+    )
+
+    windows = [(60.0, 80.0), (400.0, 80.0), (900.0, 80.0)]
+    result = transcribe_module.transcribe(
+        Path("long.wav"),
+        1200.0,
+        language="es",
+        windows=windows,
+    )
+
+    assert seen_windows == [windows]
+    assert calls == [
+        ("chunk_000.wav", 60.0, 80.0),
+        ("chunk_001.wav", 400.0, 80.0),
+        ("chunk_002.wav", 900.0, 80.0),
+    ]
+    assert [segment["start"] for segment in result["segments"]] == [61.0, 401.0, 901.0]
+
+
 def test_short_transcript_is_returned_with_checkpoint_dir(monkeypatch, tmp_path):
     model = FakeModel([SimpleNamespace(start=0, end=2, text="¿Qué pasó?", words=[])])
     monkeypatch.setattr(transcribe_module, "_get_model", lambda: model)

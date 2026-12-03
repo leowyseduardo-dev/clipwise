@@ -30,6 +30,7 @@ from .ingest import (
     prepare_working_copy,
 )
 from .moments import generate_moments
+from .highlights import pick_windows
 from .render import cleanup_old_outputs, render_clip
 from .scenes import detect_scenes
 from .transcribe import release_idle_model, transcribe
@@ -419,36 +420,66 @@ def _process_job(job_id: str) -> None:
             raise CancelledError("Trabajo cancelado.")
 
         duration = float(prepared["duration"])
+        long_transcription = long_mode or duration > settings.long_source_seconds
         progress(12, "extracting_audio")
         transcript: dict[str, Any] = {"segments": [], "language": ""}
         voices = []
         audio_features: dict[str, Any] | None = None
         audio_path = workdir / "audio.flac"
         if prepared["has_audio"]:
-            if not audio_path.exists() or audio_path.stat().st_size == 0:
-                extract_audio(working, audio_path)
-            if settings.audio_analysis:
+            # Long sources already have usable audio. Decoding ten hours to
+            # FLAC first doubles the disk and delays the transcript without
+            # giving Whisper anything better to read.
+            transcription_audio = working if long_transcription else audio_path
+            if not long_transcription:
+                if not audio_path.exists() or audio_path.stat().st_size == 0:
+                    extract_audio(working, audio_path)
+            if settings.audio_analysis and not long_transcription:
                 progress(13, "analyzing_audio")
                 try:
                     audio_features = analyze_audio(audio_path, duration=duration)
                 except Exception as exc:
                     logger.warning("Analisis de audio fallido: %s", exc)
+            windows: list[tuple[float, float]] = []
+            if long_transcription:
+                progress(13, "finding_reactions")
+                try:
+                    windows = pick_windows(
+                        transcription_audio,
+                        duration,
+                        on_progress=lambda value: progress(
+                            13 + value * 0.01, "finding_reactions"
+                        ),
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "No se pudieron elegir ventanas de reaccion; se transcribe todo: %s",
+                        exc,
+                    )
+                    windows = []
             progress(14, "transcribing")
             try:
                 transcript = transcribe(
-                    audio_path,
+                    transcription_audio,
                     duration,
                     language=options.get("language") or None,
                     on_progress=lambda value: progress(
-                        14 + value * 0.40, "transcribing"
+                        14 + value * 0.36, "transcribing"
                     ),
                     checkpoint_dir=workdir,
+                    windows=windows or None,
                 )
-                try:
-                    from .diarization import speaker_turns
-                    voices = speaker_turns(audio_path, transcript.get("segments") or [])
-                except Exception:
-                    logger.warning("No se pudo estimar las voces; se conserva la transcripción.", exc_info=True)
+                if not long_transcription:
+                    try:
+                        from .diarization import speaker_turns
+                        voices = speaker_turns(
+                            audio_path, transcript.get("segments") or []
+                        )
+                    except Exception:
+                        logger.warning(
+                            "No se pudo estimar las voces; se conserva la transcripción.",
+                            exc_info=True,
+                        )
             except Exception as exc:
                 logger.warning("Transcripcion fallida, se continua sin voz: %s", exc)
             finally:
@@ -456,7 +487,8 @@ def _process_job(job_id: str) -> None:
                 # The compressed FLAC is only needed for transcription and
                 # signal analysis. Keeping it around during a 10-hour render
                 # wastes the disk the render itself needs.
-                audio_path.unlink(missing_ok=True)
+                if not long_transcription:
+                    audio_path.unlink(missing_ok=True)
                 if long_mode and source.exists():
                     # Clip sections are downloaded per clip, so the long audio
                     # file is dead weight after the transcript exists.

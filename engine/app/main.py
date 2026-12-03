@@ -115,6 +115,10 @@ def _health() -> dict[str, Any]:
             "max_upload_mb": settings.max_upload_bytes // (1024 * 1024),
             "max_source_minutes": settings.max_source_seconds // 60,
             "long_source_minutes": settings.long_source_seconds // 60,
+            "long_source_windows": settings.long_source_windows,
+            "long_source_window_seconds": settings.long_source_window_seconds,
+            "render_native": settings.render_native,
+            "face_detect_width": settings.face_detect_width,
             "layout_modes": list(LAYOUT_MODES),
             "context_overlay": True,
         }

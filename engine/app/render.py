@@ -736,7 +736,7 @@ class _FaceTracker:
         frame: np.ndarray,
     ) -> list[tuple[float, float, float, float, float]]:
         height, width = frame.shape[:2]
-        scale = min(1.0, 720.0 / float(max(1, width)))
+        scale = min(1.0, float(settings.face_detect_width) / float(max(1, width)))
         if scale < 1.0:
             working = cv2.resize(
                 frame,
@@ -773,7 +773,7 @@ class _FaceTracker:
     ) -> list[tuple[float, float, float, float, float]]:
         height, width = frame.shape[:2]
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        scale = min(1.0, 720.0 / float(max(1, width)))
+        scale = min(1.0, float(settings.face_detect_width) / float(max(1, width)))
         if scale < 1.0:
             working = cv2.resize(
                 gray,
@@ -925,7 +925,7 @@ def _crop_fit(
         offset = max(0, (crop_h - trimmed_h) // 2)
         crop = crop[offset : offset + trimmed_h, :]
     interpolation = (
-        cv2.INTER_LANCZOS4
+        cv2.INTER_LINEAR
         if size[0] > crop.shape[1] * 1.05
         else cv2.INTER_AREA
     )
@@ -988,7 +988,7 @@ def _crop_fit_pad(
     fit_w = max(2, int(round(crop_w * scale)))
     fit_h = max(2, int(round(crop_h * scale)))
     interpolation = (
-        cv2.INTER_LANCZOS4
+        cv2.INTER_LINEAR
         if fit_w > crop_w * 1.05
         else cv2.INTER_AREA
     )
@@ -1014,7 +1014,7 @@ def _fit_cover(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     scale = max(target_w / float(width), target_h / float(height))
     resized_w = max(2, int(round(width * scale)))
     resized_h = max(2, int(round(height * scale)))
-    interpolation = cv2.INTER_LANCZOS4 if scale > 1.05 else cv2.INTER_AREA
+    interpolation = cv2.INTER_LINEAR if scale > 1.05 else cv2.INTER_AREA
     resized = cv2.resize(image, (resized_w, resized_h), interpolation=interpolation)
     offset_x = max(0, (resized_w - target_w) // 2)
     offset_y = max(0, (resized_h - target_h) // 2)
@@ -1031,7 +1031,7 @@ def _fit_contain(image: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     scale = min(target_w / float(width), target_h / float(height))
     fit_w = max(2, int(round(width * scale)))
     fit_h = max(2, int(round(height * scale)))
-    interpolation = cv2.INTER_LANCZOS4 if scale > 1.05 else cv2.INTER_AREA
+    interpolation = cv2.INTER_LINEAR if scale > 1.05 else cv2.INTER_AREA
     resized = cv2.resize(image, (fit_w, fit_h), interpolation=interpolation)
     offset_x = max(0, (target_w - fit_w) // 2)
     offset_y = max(0, (target_h - fit_h) // 2)
@@ -1154,7 +1154,7 @@ def _detect_facecam_panels(
     duration: float,
     *,
     info: dict[str, Any] | None = None,
-    samples: int = 10,
+    samples: int = 4,
     max_panels: int = 4,
 ) -> list[tuple[float, float, float, float]]:
     """Return every stable facecam panel, best cluster first."""
@@ -1167,7 +1167,7 @@ def _detect_facecam_panels(
     if width <= 0 or height <= 0:
         return []
 
-    detect_w = min(640, width)
+    detect_w = min(settings.face_detect_width, width)
     detect_h = max(2, int(round(height * detect_w / float(width))) // 2 * 2)
     scale_x = width / float(detect_w)
     scale_y = height / float(detect_h)
@@ -1222,7 +1222,7 @@ def _detect_facecam_panel(
     duration: float,
     *,
     info: dict[str, Any] | None = None,
-    samples: int = 10,
+    samples: int = 4,
 ) -> tuple[float, float, float, float] | None:
     """Compatibility wrapper: the main facecam panel, or None."""
     panels = _detect_facecam_panels(
@@ -1234,6 +1234,307 @@ def _detect_facecam_panel(
         max_panels=1,
     )
     return panels[0] if panels else None
+
+
+def _native_crop(
+    width: int,
+    height: int,
+    aspect: float,
+) -> tuple[int, int, int, int]:
+    crop_w, crop_h = _plan_crop_aspect(width, height, aspect)
+    crop_w = max(2, min(width, crop_w))
+    crop_h = max(2, min(height, crop_h))
+    x = max(0, (width - crop_w) // 2)
+    y = max(0, (height - crop_h) // 2)
+    return crop_w, crop_h, x, y
+
+
+def _native_patch(
+    slot: Any,
+    index: int,
+    base: str,
+    width: int,
+    height: int,
+) -> str | None:
+    """Build one ffmpeg branch for a layout slot."""
+    x, y, slot_w, slot_h = slot.rect
+    slot_w = max(2, int(slot_w))
+    slot_h = max(2, int(slot_h))
+    if slot.kind == "full_blur":
+        return None
+    if slot.kind == "cam" and slot.box is not None:
+        bx, by, bw, bh = slot.box
+        bw = max(2, min(width, int(round(bw))))
+        bh = max(2, min(height, int(round(bh))))
+        bx = max(0, min(width - bw, int(round(bx))))
+        by = max(0, min(height - bh, int(round(by))))
+        if slot.pad:
+            small_w = max(2, slot_w // 4)
+            small_h = max(2, slot_h // 4)
+            return (
+                f"[{base}]crop={bw}:{bh}:{bx}:{by},split=2[cam{index}a][cam{index}b];"
+                f"[cam{index}b]scale={small_w}:{small_h}:force_original_aspect_ratio=increase,"
+                f"crop={small_w}:{small_h},boxblur=8:2,scale={slot_w}:{slot_h},"
+                f"eq=brightness=-0.18[bg{index}];"
+                f"[cam{index}a]scale={slot_w}:{slot_h}:force_original_aspect_ratio=decrease[fg{index}];"
+                f"[bg{index}][fg{index}]overlay=(W-w)/2:(H-h)/2,setsar=1[p{index}]"
+            )
+        return (
+            f"[{base}]crop={bw}:{bh}:{bx}:{by},"
+            f"scale={slot_w}:{slot_h}:force_original_aspect_ratio=increase,"
+            f"crop={slot_w}:{slot_h},setsar=1[p{index}]"
+        )
+    if slot.kind == "full":
+        return (
+            f"[{base}]scale={slot_w}:{slot_h}:force_original_aspect_ratio=decrease,"
+            f"pad={slot_w}:{slot_h}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[p{index}]"
+        )
+    aspect = slot_w / float(slot_h)
+    crop_w, crop_h, crop_x, crop_y = _native_crop(width, height, aspect)
+    return (
+        f"[{base}]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},"
+        f"scale={slot_w}:{slot_h}:flags=bilinear,setsar=1[p{index}]"
+    )
+
+
+def _native_video_filter(
+    *,
+    width: int,
+    height: int,
+    target_w: int,
+    target_h: int,
+    out_fps: float,
+    removed: list[tuple[float, float]],
+    slots: list[Any] | None,
+    saturation: float,
+    transition: str,
+    out_duration: float,
+    ass_name: str,
+    has_subtitles: bool,
+) -> str:
+    """Compose the whole clip inside ffmpeg, without a Python frame loop."""
+    base_chain = [f"fps={out_fps:.6f}"]
+    if removed:
+        expression = "+".join(
+            f"between(t,{start:.3f},{end:.3f})" for start, end in removed
+        )
+        base_chain.append(f"select='not({expression})'")
+        base_chain.append("setpts=N/FRAME_RATE/TB")
+    base_chain.append("format=yuv420p")
+    filters = [f"[0:v]{','.join(base_chain)}[base]"]
+    if slots:
+        labels = "".join(f"[b{index}]" for index in range(len(slots)))
+        filters.append(f"[base]split={len(slots)}{labels}")
+        for index, slot in enumerate(slots):
+            patch = _native_patch(slot, index, f"b{index}", width, height)
+            if patch is None:
+                return ""
+            filters.append(patch)
+        filters.append(
+            f"color=c=black:s={target_w}x{target_h}:r={out_fps:.6f}:"
+            f"d={out_duration:.3f}[canvas]"
+        )
+        last = "canvas"
+        for index, slot in enumerate(slots):
+            x, y, _, _ = slot.rect
+            label = "vpre" if index == len(slots) - 1 else f"over{index}"
+            filters.append(
+                f"[{last}][p{index}]overlay=x={int(x)}:y={int(y)}:"
+                f"shortest=0[{label}]"
+            )
+            last = label
+    else:
+        crop_w, crop_h, crop_x, crop_y = _native_crop(
+            width, height, target_w / float(target_h)
+        )
+        filters.append(
+            f"[base]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},"
+            f"scale={target_w}:{target_h}:flags=bilinear,setsar=1[vpre]"
+        )
+
+    post: list[str] = []
+    if saturation != 1:
+        post.append(f"eq=saturation={saturation:.3f}")
+    if transition == "fade":
+        span = min(0.22, out_duration / 4)
+        post.append(f"fade=t=in:d={span:.3f}")
+        post.append(f"fade=t=out:st={out_duration - span:.3f}:d={span:.3f}")
+    if has_subtitles:
+        post.append(f"subtitles={ass_name}")
+    post.append("format=yuv420p")
+    filters.append(f"[vpre]{','.join(post)}[v]")
+    return ";".join(filters)
+
+
+def _render_video_native(
+    *,
+    source: Path,
+    clip_dir: Path,
+    start: float,
+    duration: float,
+    removed: list[tuple[float, float]],
+    out_duration: float,
+    ass_name: str,
+    has_subtitles: bool,
+    audio_path: Path,
+    music_path: Path | None,
+    video_tmp: Path,
+    progress: Callable[[float], None] | None,
+    is_cancelled: Callable[[], bool] | None,
+    slots: list[Any] | None,
+    output_size: tuple[int, int] | None,
+    music_level: float | None,
+    saturation: float,
+    transition: str,
+    sound_accent: bool,
+) -> None:
+    info = probe_media(source)
+    width = int(info["width"])
+    height = int(info["height"])
+    if width <= 0 or height <= 0:
+        raise RenderError("El video no tiene dimensiones validas.")
+    source_fps = float(info["fps"] or 30.0)
+    out_fps = max(1.0, min(source_fps, float(settings.max_output_fps)))
+    target_w, target_h = output_size or (settings.target_w, settings.target_h)
+    graph = _native_video_filter(
+        width=width,
+        height=height,
+        target_w=target_w,
+        target_h=target_h,
+        out_fps=out_fps,
+        removed=removed,
+        slots=slots,
+        saturation=saturation,
+        transition=transition,
+        out_duration=out_duration,
+        ass_name=ass_name,
+        has_subtitles=has_subtitles,
+    )
+    if not graph:
+        raise RenderError("El layout no se puede componer en una sola pasada.")
+    audio_graph = _build_audio_graph(
+        removed, out_duration, music_path is not None, music_level
+    )
+    if sound_accent:
+        audio_graph = audio_graph[:-3] + (
+            "[program];sine=frequency=660:duration=0.13,volume=0.10,"
+            "afade=t=out:st=0.02:d=0.11[cue];"
+            "[program][cue]amix=inputs=2:duration=first:normalize=0,"
+            "alimiter=limit=0.97[a]"
+        )
+    filter_complex = f"{graph};{audio_graph}"
+
+    command = [
+        settings.ffmpeg,
+        "-y",
+        "-loglevel",
+        "error",
+        "-nostats",
+        "-ss",
+        fmt_seconds(start),
+        "-t",
+        fmt_seconds(duration),
+        "-i",
+        str(source),
+        "-i",
+        str(audio_path),
+    ]
+    if music_path is not None:
+        command.extend(["-stream_loop", "-1", "-i", str(music_path)])
+    command.extend(
+        [
+            "-progress",
+            "pipe:1",
+            "-filter_complex_threads",
+            "2",
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-threads:v",
+            "2",
+            "-preset",
+            settings.render_preset,
+            "-crf",
+            str(settings.render_crf),
+            "-maxrate",
+            settings.render_maxrate,
+            "-bufsize",
+            "24M",
+            "-g",
+            str(max(30, int(round(out_fps * 2.0)))),
+            "-x264-params",
+            "aq-mode=3:aq-strength=1.0:rc-lookahead=5",
+            "-profile:v",
+            "high",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "48000",
+            "-movflags",
+            "+faststart",
+            "-t",
+            f"{out_duration:.3f}",
+            str(video_tmp),
+        ]
+    )
+
+    log_path = clip_dir / "render.log"
+    with open(log_path, "wb") as log_file:
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=log_file,
+            cwd=str(clip_dir),
+            creationflags=NO_WINDOW,
+        )
+        cancelled = False
+        if process.stdout is not None:
+            for raw in process.stdout:
+                if is_cancelled and is_cancelled():
+                    cancelled = True
+                    break
+                line = raw.decode("ascii", "ignore").strip()
+                if not line.startswith("out_time_us="):
+                    continue
+                try:
+                    microseconds = int(line.split("=", 1)[1])
+                except ValueError:
+                    continue
+                if progress and out_duration > 0:
+                    progress(min(96.0, microseconds / 1_000_000 / out_duration * 96.0))
+        if cancelled:
+            process.kill()
+            process.wait(timeout=30)
+            video_tmp.unlink(missing_ok=True)
+            raise CancelledError("Render cancelado.")
+        try:
+            return_code = process.wait(timeout=3600)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=30)
+            return_code = -1
+
+    if return_code != 0 or not video_tmp.exists() or video_tmp.stat().st_size == 0:
+        tail = ""
+        try:
+            tail = " | ".join(
+                log_path.read_text(encoding="utf-8", errors="replace")
+                .strip()
+                .splitlines()[-6:]
+            )
+        except OSError:
+            pass
+        raise RenderError(f"El render fallo: {tail or 'sin detalles'}")
 
 
 def _render_video(
@@ -1284,6 +1585,47 @@ def _render_video(
     )
     expected_written = max(1, int(round(out_duration * out_fps)))
     target_frames = expected_written
+
+    # One-pass ffmpeg render for layouts that do not need per-frame face
+    # tracking. It removes the Python decode/composite/pipe round-trip and is
+    # several times faster than the frame loop on low-core machines.
+    if (
+        settings.render_native
+        and logo_file is None
+        and not split_layout
+        and (not use_slots or all(slot.kind != "full_blur" for slot in (slots or [])))
+    ):
+        try:
+            _render_video_native(
+                source=source,
+                clip_dir=clip_dir,
+                start=start,
+                duration=duration,
+                removed=removed,
+                out_duration=out_duration,
+                ass_name=ass_name,
+                has_subtitles=has_subtitles,
+                audio_path=audio_path,
+                music_path=music_path,
+                video_tmp=video_tmp,
+                progress=progress,
+                is_cancelled=is_cancelled,
+                slots=slots,
+                output_size=output_size,
+                music_level=music_level,
+                saturation=saturation,
+                transition=transition,
+                sound_accent=sound_accent,
+            )
+            if progress:
+                progress(100.0)
+            return
+        except RenderError as exc:
+            logger.warning(
+                "Render nativo no disponible para este clip; se usa el trazado por frames: %s",
+                exc,
+            )
+            video_tmp.unlink(missing_ok=True)
 
     graph = _build_audio_graph(removed, out_duration, music_path is not None, music_level)
     if sound_accent:
@@ -1458,12 +1800,14 @@ def _render_video(
                 )
                 center_x, center_y, crop_w, crop_h = camera.sample(t, detected, dt)
                 last_sample_t = t
-                cropped = cv2.getRectSubPix(
-                    frame,
-                    (crop_w, crop_h),
-                    (center_x, center_y),
-                )
-                if cropped is None or cropped.size == 0:
+                crop_w = max(2, min(width, int(round(crop_w))))
+                crop_h = max(2, min(height, int(round(crop_h))))
+                crop_x = int(round(center_x - crop_w / 2.0))
+                crop_y = int(round(center_y - crop_h / 2.0))
+                crop_x = min(max(0, crop_x), width - crop_w)
+                crop_y = min(max(0, crop_y), height - crop_h)
+                cropped = frame[crop_y : crop_y + crop_h, crop_x : crop_x + crop_w]
+                if cropped.size == 0:
                     continue
             if use_slots:
                 resized = _compose_slots(
@@ -1475,7 +1819,7 @@ def _render_video(
                 )
             else:
                 if target_w > crop_w * 1.05 or game_h > crop_h * 1.05:
-                    interpolation = cv2.INTER_LANCZOS4
+                    interpolation = cv2.INTER_LINEAR
                 else:
                     interpolation = cv2.INTER_AREA
                 game_frame = cv2.resize(

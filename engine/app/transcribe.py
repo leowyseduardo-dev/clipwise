@@ -150,9 +150,54 @@ def _chunk_audio(
     *,
     directory: Path,
     cached_offsets: set[float] | None = None,
+    windows: list[tuple[float, float]] | None = None,
 ) -> Iterator[tuple[Path, float, float]]:
-    offset = 0.0
     index = 0
+    if windows:
+        for index, (start, length) in enumerate(windows):
+            start = max(0.0, float(start))
+            length = max(0.05, min(float(length), max(0.0, duration - start)))
+            if length <= 0.05:
+                continue
+            target = directory / f"chunk_{index:03d}.wav"
+            key = round(start, 3)
+            if cached_offsets and key in cached_offsets:
+                yield target, start, length
+                continue
+            try:
+                run_ffmpeg(
+                    [
+                        "-y",
+                        "-ss",
+                        f"{start:.3f}",
+                        "-t",
+                        f"{length:.3f}",
+                        "-i",
+                        str(audio_path),
+                        "-vn",
+                        "-ac",
+                        "1",
+                        "-ar",
+                        "16000",
+                        "-c:a",
+                        "pcm_s16le",
+                        str(target),
+                    ],
+                    timeout=300,
+                )
+            except MediaError as exc:
+                raise TranscriptionError(
+                    f"No se pudo cortar el audio para transcribir: {exc}"
+                ) from exc
+            if not target.exists() or target.stat().st_size == 0:
+                raise TranscriptionError(
+                    "No se pudo preparar un fragmento de audio para transcribir."
+                )
+            yield target, start, length
+            target.unlink(missing_ok=True)
+        return
+
+    offset = 0.0
     while offset < duration - 0.05:
         length = min(_ASR_CHUNK_SECONDS, duration - offset)
         target = directory / f"chunk_{index:03d}.wav"
@@ -216,6 +261,7 @@ def transcribe(
     language: str | None = None,
     on_progress: Callable[[float], None] | None = None,
     checkpoint_dir: Path | None = None,
+    windows: list[tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     total_duration = float(duration or 0.0)
     if total_duration <= 0:
@@ -224,12 +270,27 @@ def transcribe(
         except Exception:
             total_duration = 0.0
 
+    usable_windows: list[tuple[float, float]] = []
+    for start, length in windows or []:
+        start = max(0.0, float(start))
+        length = min(float(length), max(0.0, total_duration - start))
+        if length >= 1.0:
+            usable_windows.append((round(start, 3), round(length, 3)))
+    usable_windows.sort()
+
     cache = checkpoint_dir / "transcript-v2.json" if checkpoint_dir and audio_path.is_file() else None
     identity = None
     if cache:
         with audio_path.open("rb") as audio:
             digest = hashlib.file_digest(audio, "sha256").hexdigest()
-        identity = [digest, settings.whisper_model, settings.whisper_compute, language, round(total_duration, 3)]
+        identity = [
+            digest,
+            settings.whisper_model,
+            settings.whisper_compute,
+            language,
+            round(total_duration, 3),
+            usable_windows,
+        ]
         try:
             cached = json.loads(cache.read_text(encoding="utf-8"))
             if cached["key"] == identity and isinstance(cached["result"]["segments"], list):
@@ -239,7 +300,7 @@ def transcribe(
         except (OSError, ValueError, KeyError, TypeError):
             pass
     checkpoint_path = None
-    if total_duration <= _ASR_CHUNK_SECONDS:
+    if not usable_windows and total_duration <= _ASR_CHUNK_SECONDS:
         segments, info = _transcribe_single(
             _get_model(),
             audio_path,
@@ -263,8 +324,17 @@ def transcribe(
                 resumed,
             )
         with tempfile.TemporaryDirectory(prefix="Clipwise-asr-") as temp_dir:
-            chunks = _chunk_audio(Path(audio_path), total_duration, directory=Path(temp_dir),
-                                  cached_offsets=set(done))
+            chunk_options = {
+                "directory": Path(temp_dir),
+                "cached_offsets": set(done),
+            }
+            if usable_windows:
+                chunk_options["windows"] = usable_windows
+            chunks = _chunk_audio(
+                Path(audio_path),
+                total_duration,
+                **chunk_options,
+            )
             for chunk, offset, length in chunks:
                 key = round(offset, 3)
                 if key in done:
